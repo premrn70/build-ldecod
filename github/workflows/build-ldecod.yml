@@ -1,0 +1,41 @@
+name: Build ldecod for Windows
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Download JM reference software
+        run: git clone --depth 1 --branch JM-19.0 https://vcgit.hhi.fraunhofer.de/jvet/JM.git jm
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build ldecod
+        shell: pwsh
+        working-directory: jm
+        run: |
+          if (Test-Path CMakeLists.txt) {
+            cmake -S . -B build -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            cmake --build build --config Release --target ldecod
+          } else {
+            $sln = Get-ChildItem *.sln | Sort-Object { [int]($_.BaseName -replace '\D','') } | Select-Object -Last 1
+            if (-not $sln) { throw "No solution file found" }
+            msbuild $sln.FullName /t:ldecod /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+
+      - name: Collect the program
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          $exe = Get-ChildItem jm -Recurse -Filter ldecod*.exe | Select-Object -First 1
+          if (-not $exe) { throw "ldecod.exe was not produced" }
+          Copy-Item $exe.FullName out/ldecod.exe
+          Get-ChildItem $exe.DirectoryName -Filter *.dll | Copy-Item -Destination out
+          & ./out/ldecod.exe -h *> out/help.txt
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldecod-windows
+          path: out
